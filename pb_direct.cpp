@@ -186,38 +186,7 @@ Matrix3d hooke(double E0, double nu)
 // ddl locaux : [u1_1, u2_1, u1_2, u2_2, u1_3, u2_3, u1_4, u2_4]
 MatrixXd element_stiffness(double dx, double dy, const Matrix3d& D0, double t)
 {
-    const double xi_n[4]  = {-1.0,  1.0, 1.0, -1.0};
-    const double eta_n[4] = {-1.0, -1.0, 1.0,  1.0};
 
-    // Points et poids de Gauss (2 points par direction, poids = 1)
-    const double g = 1.0 / std::sqrt(3.0);
-    const double gp[2] = {-g, g};
-
-    // Jacobien constant pour un rectangle : x = dx/2 (xi+1), y = dy/2 (eta+1)
-    const double detJ = dx * dy / 4.0;
-
-    MatrixXd KE = MatrixXd::Zero(8, 8);
-
-    for (double xi : gp) {
-        for (double eta : gp) {
-            // Dérivées des fonctions de forme N_a = 1/4 (1+xi xi_a)(1+eta eta_a)
-            // par rapport à x et y (chaîne : d/dx = 2/dx d/dxi, d/dy = 2/dy d/deta)
-            Eigen::Matrix<double, 3, 8> B = Eigen::Matrix<double, 3, 8>::Zero();
-            for (int a = 0; a < 4; ++a) {
-                double dN_dxi  = 0.25 * xi_n[a]  * (1.0 + eta * eta_n[a]);
-                double dN_deta = 0.25 * eta_n[a] * (1.0 + xi  * xi_n[a]);
-                double dN_dx = dN_dxi  * 2.0 / dx;
-                double dN_dy = dN_deta * 2.0 / dy;
-
-                B(0, 2 * a)     = dN_dx;   // eps_xx = du1/dx
-                B(1, 2 * a + 1) = dN_dy;   // eps_yy = du2/dy
-                B(2, 2 * a)     = dN_dy;   // gamma_xy = du1/dy + du2/dx
-                B(2, 2 * a + 1) = dN_dx;
-            }
-            KE += t * B.transpose() * D0 * B * detJ; // poids = 1
-        }
-    }
-    return KE;
 }
 
 // Résout K(alpha) U_k = F_k pour les 3 chargements. Renvoie U (ndof × 3).
@@ -284,19 +253,26 @@ std::vector<int> fixed_dofs(const Mesh& mesh)
 SpMat assemble(const std::vector<double>& alpha, const MatrixXd& KE0,
                const Mesh& mesh)
 {
-    // Liste de triplets (ligne, colonne, valeur) : 64 par élément
-    std::vector<Triplet> trip;
-    trip.reserve(64 * mesh.nel);
+    SpMat K(mesh.ndof, mesh.ndof);
+    // Place réservée : au plus 18 termes non nuls par colonne
+    // (9 nœuds voisins × 2 ddl) -> évite les décalages mémoire
+    K.reserve(Eigen::VectorXi::Constant(mesh.ndof, 18));
 
     for (int e = 0; e < mesh.nel; ++e) {
         const std::array<int, 8>& dof = mesh.edof[e];   // ddl globaux de l'élément
-        for (int a = 0; a < 8; ++a)                      // ddl local a -> global dof[a]
-            for (int b = 0; b < 8; ++b)
-                trip.emplace_back(dof[a], dof[b], alpha[e] * KE0(a, b));
+        for (int a = 0; a < 8; ++a)                      // ligne  : ddl local a -> global dof[a]
+            for (int b = 0; b < 8; ++b)                  // colonne: ddl local b -> global dof[b]
+                K.coeffRef(dof[a], dof[b]) += alpha[e] * KE0(a, b);
     }
 
-    // Construction : les triplets à la même position (i, j) sont ADDITIONNÉS
-    SpMat K(mesh.ndof, mesh.ndof);
-    K.setFromTriplets(trip.begin(), trip.end());
+    K.makeCompressed();   // remet la matrice au format CSC compact
     return K;
 }
+
+VectorXd load_vector(int k, const Mesh& mesh)
+{
+    VectorXd F = VectorXd::Zero(mesh.ndof);
+
+    return F;
+}
+
